@@ -23,7 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Apple silicon runners (macos-latest) are often unavailable for longer than
+        # GitHub's 15-minute limit. The weekly Live integration workflow uses them.
+        os: [ubuntu-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
