@@ -20,8 +20,10 @@ Lint is not repeated there because it only compares changes on pull requests and
 It extends the bundled package dates to the current Homebrew tips, builds all four targets, validates archive contents and executable headers,
 then transfers them to a separate publication job. Only that job has
 `contents: write`. It creates a draft, uploads all assets, downloads them again,
-checks hashes, and publishes the complete draft. No PAT, npm, OIDC, signing,
-notarization, or deployment credentials are needed.
+checks hashes, and publishes the complete draft. No npm, OIDC, signing,
+notarization, or deployment credentials are needed. The only stored credential,
+`HOMEBREW_TAP_TOKEN`, is used after publication to start the
+[tap updater](#homebrew-propagation).
 
 A publication failure may leave a draft. Inspect the failed run and draft; delete
 only the incomplete draft before rerunning. The workflow refuses to overwrite an
@@ -86,6 +88,15 @@ The updater rejects downgrade writes and same-version mutations. Authentication,
 rate-limit, malformed metadata, unexpected hosts, missing assets, unsafe archives,
 and checksum failures stop the update. It tests itself and checks Ruby syntax
 before committing because bot-token pushes do not trigger another Actions run.
-Scheduling is best-effort (GitHub may delay runs or disable schedules on inactive
-repositories); maintainers can dispatch the updater manually. Tap branch policy
-must allow this bot commit. No other formula is managed by the updater.
+
+Each release enables and starts the updater through **Update Homebrew tap**, because
+GitHub may delay schedules and disables them in repositories without recent
+activity. If that job fails, the release itself is still complete: fix the cause,
+then run **Update Homebrew tap** manually.
+
+It uses the `HOMEBREW_TAP_TOKEN` Actions secret: a fine-grained personal access
+token limited to the `homebrew-tap` repository with only the **Actions: Read and
+write** permission. It cannot write repository contents. Replace it before it expires with
+`gh secret set HOMEBREW_TAP_TOKEN`, then run the workflow manually to test it.
+
+Tap branch policy must allow the updater's bot commit. No other formula is managed by the updater.

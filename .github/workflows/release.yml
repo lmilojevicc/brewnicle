@@ -89,3 +89,9 @@ jobs:
           cmp SHA256SUMS ../dist/SHA256SUMS
           sha256sum --strict -c SHA256SUMS
           gh release edit "$TAG" --draft=false
+  update-tap:
+    needs: publish
+    uses: ./.github/workflows/update-tap.yml
+    permissions: {}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
