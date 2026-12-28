@@ -15,7 +15,7 @@ and leading-zero version components are rejected.
 4. Confirm the intended version and commit, then create and push the version tag.
    Never move a published tag or replace a published asset.
 
-The release workflow verifies main ancestry and reruns Linux/macOS CI at the tag.
+The release workflow verifies main ancestry and reruns Linux/macOS CI at the tag, on AMD64 and ARM64.
 Lint is not repeated there because it only compares changes on pull requests and `main`.
 It extends the bundled package dates to the current Homebrew tips, builds all four targets, validates archive contents and executable headers,
 then transfers them to a separate publication job. Only that job has

@@ -23,9 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon runners (macos-latest) are often unavailable for longer than
-        # GitHub's 15-minute limit. The weekly Live integration workflow uses them.
-        os: [ubuntu-latest, macos-26-intel]
+        # One native machine per released build. macos-latest is Apple silicon, which
+        # GitHub is often short of; retry-unassigned.yml handles that.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
