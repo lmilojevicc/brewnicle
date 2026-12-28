@@ -285,3 +285,11 @@ func fitLines(lines []string, width, height int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// formatBytes uses decimal units, as file managers on both platforms mostly do.
+func formatBytes(n int64) string {
+	if n >= 1e9 {
+		return fmt.Sprintf("%.1f GB", float64(n)/1e9)
+	}
+	return fmt.Sprintf("%d MB", (n+999_999)/1_000_000)
+}

@@ -702,3 +702,14 @@ func TestBundledDatesAreUsableWhileNewestIndex(t *testing.T) {
 		t.Fatal(m.Dates(), m.View())
 	}
 }
+
+func TestFreedCacheSpaceIsReported(t *testing.T) {
+	for freed, want := range map[int64]string{0: "", 1_580_000_000: "freed 1.6 GB of old cache", 530_400_000: "freed 531 MB of old cache", 12: "freed 1 MB of old cache"} {
+		m := New(uiPkgs(), false, false, true, Dependencies{})
+		m.width, m.height = 100, 20
+		m = update(t, m, refreshEventMsg{Event: RefreshEvent{Done: true, Packages: uiPkgs(), Summary: refresh.Summary{FreedBytes: freed}}})
+		if !strings.Contains(m.status, want) || (freed == 0) == strings.Contains(m.status, "freed") || m.statusLevel != statusSuccess {
+			t.Errorf("%d: status %q level %v", freed, m.status, m.statusLevel)
+		}
+	}
+}

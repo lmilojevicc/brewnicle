@@ -328,6 +328,9 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 	m.bootstrapDiagnostic = ""
 	parts := []string{fmt.Sprintf("Refreshed %d packages", len(m.packages))}
 	level := statusSuccess
+	if e.Summary.FreedBytes > 0 {
+		parts = append(parts, "freed "+formatBytes(e.Summary.FreedBytes)+" of old cache")
+	}
 	if e.Summary.SkippedFormulae != 0 || e.Summary.SkippedCasks != 0 {
 		parts = append(parts, fmt.Sprintf("skipped %d formulae, %d casks", e.Summary.SkippedFormulae, e.Summary.SkippedCasks))
 		level = statusWarning

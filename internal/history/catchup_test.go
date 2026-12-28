@@ -220,3 +220,90 @@ func TestParseRemoteHead(t *testing.T) {
 		t.Fatal("accepted a head without a branch")
 	}
 }
+
+// fullCloneFixture returns an upstream whose cache is a complete clone, padded
+// so that replacing it always frees space, and its published state.
+func fullCloneFixture(t *testing.T) (catchUpFixture, State, string) {
+	f := newCatchUpFixture(t)
+	f.add("2024-01-01", "ancient")
+	f.add("2026-01-01", "current")
+	update, _ := f.prepare(RepoState{})
+	repo := filepath.Join(f.cache.Root, "core.git")
+	if update.Mode != ScanFull || f.shallow() {
+		t.Fatalf("fixture is not a complete clone: %s", update.Mode)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "padding"), make([]byte, 1<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return f, State{Core: update.State, Cask: RepoState{Repo: RepoCask}}, repo
+}
+
+func cacheEntries(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestCompactReplacesCompleteCloneAndKeepsRefreshing(t *testing.T) {
+	f, published, _ := fullCloneFixture(t)
+	f.add("2026-01-03", "added-before-compaction") // upstream moves on meanwhile
+	freed, err := f.cache.Compact(context.Background(), published, nil)
+	if err != nil || freed < 900<<10 || !f.shallow() {
+		t.Fatalf("freed %d shallow %v err %v", freed, f.shallow(), err)
+	}
+	if got := cacheEntries(t, f.cache.Root); !reflect.DeepEqual(got, []string{"core.git"}) {
+		t.Fatalf("leftovers: %v", got)
+	}
+	f.add("2026-01-05", "added-after-compaction")
+	update, progress := f.prepare(published.Core)
+	if update.Mode != ScanIncremental || !f.shallow() {
+		t.Fatalf("mode %s progress %s", update.Mode, progress)
+	}
+	if freed, err = f.cache.Compact(context.Background(), State{Core: update.State, Cask: published.Cask}, func(detail string) { t.Errorf("compacted twice: %s", detail) }); freed != 0 || err != nil {
+		t.Fatal(freed, err)
+	}
+}
+
+func TestCompactKeepsCloneWhenReplacementFails(t *testing.T) {
+	for name, breakCache := range map[string]func(*catchUpFixture, *State){
+		"offline": func(f *catchUpFixture, _ *State) {
+			inner := f.cache.Git
+			f.cache.Git = gitRunnerFunc(func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+				if gitOperation(args) == "fetch" {
+					return nil, newCommandError(args, []byte("fatal: Could not resolve host: github.com"), exec.Command("false").Run())
+				}
+				return inner.Run(ctx, dir, args...)
+			})
+		},
+		"rewritten upstream": func(_ *catchUpFixture, published *State) { published.Core.TipOID = strings.Repeat("a", 40) },
+		"swap": func(f *catchUpFixture, _ *State) {
+			f.cache.ops = &cacheOps{rename: func(from, to string) error {
+				if strings.Contains(from, "-tmp-") {
+					return os.ErrPermission
+				}
+				return os.Rename(from, to)
+			}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, published, repo := fullCloneFixture(t)
+			breakCache(&f, &published)
+			if freed, err := f.cache.Compact(context.Background(), published, nil); err == nil || freed != 0 {
+				t.Fatalf("freed %d err %v", freed, err)
+			}
+			if _, err := os.Stat(filepath.Join(repo, "padding")); err != nil || f.shallow() {
+				t.Fatalf("complete clone was not preserved: %v", err)
+			}
+			if got := cacheEntries(t, f.cache.Root); !reflect.DeepEqual(got, []string{"core.git"}) {
+				t.Fatalf("leftovers: %v", got)
+			}
+		})
+	}
+}

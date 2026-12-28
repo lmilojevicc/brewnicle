@@ -307,21 +307,31 @@ func (c *Cache) recover(ctx context.Context, canonical, remote, branch string, k
 	if err = validateCandidateState(state, remote); err != nil {
 		return RepoUpdate{}, err
 	}
-	backup := canonical + fmt.Sprintf(".backup-%d", time.Now().UnixNano())
-	if err = c.rename()(canonical, backup); err != nil {
+	if err = c.replaceRepository(canonical, pending); err != nil {
 		return RepoUpdate{}, err
 	}
-	if err = c.rename()(pending, canonical); err != nil {
+	return RepoUpdate{State: state, Mode: ScanFull, PublishedExpectation: RefExpectation{}, RecoveredRepository: true}, nil
+}
+
+// replaceRepository swaps pending into place. The previous repository survives
+// as a backup until the swap succeeds; repairRecoveryBackups resolves whatever
+// an interruption leaves behind.
+func (c *Cache) replaceRepository(canonical, pending string) error {
+	backup := canonical + fmt.Sprintf(".backup-%d", time.Now().UnixNano())
+	if err := c.rename()(canonical, backup); err != nil {
+		return err
+	}
+	if err := c.rename()(pending, canonical); err != nil {
 		restoreErr := c.rename()(backup, canonical)
 		if restoreErr != nil {
-			return RepoUpdate{}, errors.Join(fmt.Errorf("promote recovered repository: %w", err), fmt.Errorf("restore repository from %s: %w", backup, restoreErr))
+			return errors.Join(fmt.Errorf("promote recovered repository: %w", err), fmt.Errorf("restore repository from %s: %w", backup, restoreErr))
 		}
-		return RepoUpdate{}, fmt.Errorf("promote recovered repository (restored from %s): %w", backup, err)
+		return fmt.Errorf("promote recovered repository (restored from %s): %w", backup, err)
 	}
-	if err = c.removeAll()(backup); err != nil {
-		return RepoUpdate{}, fmt.Errorf("recovered repository promoted but backup cleanup failed at %s: %w", backup, err)
+	if err := c.removeAll()(backup); err != nil {
+		return fmt.Errorf("recovered repository promoted but backup cleanup failed at %s: %w", backup, err)
 	}
-	return RepoUpdate{State: state, Mode: ScanFull, PublishedExpectation: RefExpectation{}, RecoveredRepository: true}, nil
+	return nil
 }
 
 func (c *Cache) cloneAndPromote(ctx context.Context, repo, remote, branch string, kind RepoKind, progress ProgressFunc) (RepoUpdate, error) {

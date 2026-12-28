@@ -22,6 +22,7 @@ type Catalog interface {
 type History interface {
 	PrepareAll(context.Context, history.State, history.ProgressFunc) (history.Prepared, error)
 	ReconcilePublished(context.Context, history.Prepared) error
+	Compact(context.Context, history.State, history.ProgressFunc) (int64, error)
 }
 type Index interface {
 	Load() (store.Snapshot, error)
@@ -184,6 +185,11 @@ func (s *Service) Run(ctx context.Context, emit func(Progress)) (result store.Pu
 	send(PhaseHistory, "reconciling history pins")
 	if reconcileErr := s.History.ReconcilePublished(ctx, prepared); reconcileErr != nil {
 		summary.Warning = joinWarning(summary.Warning, fmt.Errorf("index published but history pin reconciliation failed: %w", reconcileErr))
+	}
+	freed, compactErr := s.History.Compact(ctx, prepared.State, func(d string) { send(PhaseHistory, d) })
+	summary.FreedBytes = freed
+	if compactErr != nil && ctx.Err() == nil {
+		summary.Warning = joinWarning(summary.Warning, fmt.Errorf("old history cache kept; cleanup will be retried: %w", compactErr))
 	}
 	send(PhaseDone, "refresh complete")
 	return result, summary, nil
