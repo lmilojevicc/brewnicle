@@ -16,6 +16,7 @@ and leading-zero version components are rejected.
    Never move a published tag or replace a published asset.
 
 The release workflow verifies main ancestry and reruns Linux/macOS CI at the tag.
+Lint is not repeated there because it only compares changes on pull requests and `main`.
 It extends the bundled package dates to the current Homebrew tips, builds all four targets, validates archive contents and executable headers,
 then transfers them to a separate publication job. Only that job has
 `contents: write`. It creates a draft, uploads all assets, downloads them again,
