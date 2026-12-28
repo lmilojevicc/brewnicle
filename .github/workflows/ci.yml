@@ -23,7 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # One native machine per released build. macos-latest is Apple silicon, which
+        # GitHub is often short of; retry-unassigned.yml handles that.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

@@ -1,0 +1,40 @@
+name: Retry unassigned runners
+
+# GitHub cancels a job that gets no machine within 15 minutes, which is common for
+# Apple silicon. Rerun those jobs so the check stays required without manual retries.
+# Failures from a job that actually ran are never retried.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Retry
+    # A run replaced by a newer push ends as cancelled, not failure.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun jobs that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          # The CI gate fails whenever a check does, so it says nothing by itself.
+          UNASSIGNED_ONLY: >-
+            [.jobs[]
+            | select(.conclusion != "success" and .conclusion != "skipped")
+            | select(.name | test("(^|/ )CI$") | not)]
+            | length > 0 and all(.[]; .conclusion == "cancelled" and .runner_id == 0 and (.steps | length) == 0)
+        run: |
+          if [ "$(gh api "$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq "$UNASSIGNED_ONLY")" = true ]; then
+            echo "No machine was assigned on attempt $ATTEMPT; retrying."
+            gh api --method POST "$RUN/rerun-failed-jobs"
+          else
+            echo "A job really failed; not retrying."
+          fi
