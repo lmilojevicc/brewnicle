@@ -26,6 +26,8 @@ func (f fakeCat) Fetch(context.Context) (catalog.Result, error) {
 type fakeHist struct {
 	prepared       history.Prepared
 	err, reconcile error
+	compactErr     error
+	freed          int64
 	called         *bool
 	onPrepare      func(history.State)
 }
@@ -40,6 +42,9 @@ func (f fakeHist) PrepareAll(_ context.Context, previous history.State, _ histor
 	return f.prepared, f.err
 }
 func (f fakeHist) ReconcilePublished(context.Context, history.Prepared) error { return f.reconcile }
+func (f fakeHist) Compact(context.Context, history.State, history.ProgressFunc) (int64, error) {
+	return f.freed, f.compactErr
+}
 
 type captureHist struct {
 	prepared history.Prepared
@@ -53,6 +58,9 @@ func (f captureHist) PrepareAll(_ context.Context, previous history.State, _ his
 	return f.prepared, nil
 }
 func (captureHist) ReconcilePublished(context.Context, history.Prepared) error { return nil }
+func (captureHist) Compact(context.Context, history.State, history.ProgressFunc) (int64, error) {
+	return 0, nil
+}
 
 type fakeLocker struct {
 	releaseErr error
@@ -645,4 +653,25 @@ func TestUnusableSeedWarnsAndKeepsUndatedBootstrap(t *testing.T) {
 	if err != nil || bundled || !strings.Contains(summary.Warning, "damaged") {
 		t.Fatal(bundled, summary, err)
 	}
+}
+
+func TestCompactionIsReportedAndNeverFailsRefresh(t *testing.T) {
+	for _, compactErr := range []error{nil, errors.New("offline")} {
+		service := Service{Catalog: fakeCat{}, Index: &fakeIndex{loadErr: store.ErrNotFound}, History: fakeHist{prepared: completePrepared(), freed: 42, compactErr: compactErr}}
+		result, summary, err := service.Run(context.Background(), nil)
+		if err != nil || len(result.Snapshot.Packages) != 1 || summary.FreedBytes != 42 {
+			t.Fatal(result, summary, err)
+		}
+		if strings.Contains(summary.Warning, "cleanup will be retried: offline") != (compactErr != nil) {
+			t.Fatalf("warning %q for %v", summary.Warning, compactErr)
+		}
+	}
+}
+
+func (*blockingHist) Compact(context.Context, history.State, history.ProgressFunc) (int64, error) {
+	return 0, nil
+}
+
+func (*migrationHist) Compact(context.Context, history.State, history.ProgressFunc) (int64, error) {
+	return 0, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -41,19 +42,11 @@ func (c *Cache) catchUp(ctx context.Context, repo string, exists bool, remote st
 		}
 	}
 
-	tmp, err := os.MkdirTemp(filepath.Dir(repo), "."+repoName(base.Repo)+"-tmp-")
+	tmp, err := c.initCatchUpRepository(ctx, repo, remote)
 	if err != nil {
 		return RepoUpdate{}, err
 	}
 	defer func() { _ = c.removeAll()(tmp) }()
-	if _, err = c.git().Run(ctx, "", "init", "--quiet", "--bare", tmp); err != nil {
-		return RepoUpdate{}, err
-	}
-	for _, setting := range [][2]string{{"remote.origin.url", remote}, {"remote.origin.promisor", "true"}, {"remote.origin.partialclonefilter", "blob:none"}} {
-		if _, err = c.git().Run(ctx, "", "--git-dir", tmp, "config", setting[0], setting[1]); err != nil {
-			return RepoUpdate{}, err
-		}
-	}
 	update, err := c.fetchAndExtend(ctx, tmp, remote, head.branch, base, progress)
 	if err != nil {
 		return RepoUpdate{}, err
@@ -65,6 +58,91 @@ func (c *Cache) catchUp(ctx context.Context, repo string, exists bool, remote st
 	// behind only wastes disk, so failing to remove it is not an error.
 	_ = c.removeBootstrapRepository(bootstrapRepoName(base.Repo))
 	return update, nil
+}
+
+// initCatchUpRepository creates an empty repository beside repo, under a name
+// that cleanupAbandonedCandidates removes if this process is interrupted.
+func (c *Cache) initCatchUpRepository(ctx context.Context, repo, remote string) (string, error) {
+	tmp, err := os.MkdirTemp(filepath.Dir(repo), "."+filepath.Base(repo)+"-tmp-")
+	if err != nil {
+		return "", err
+	}
+	commands := [][]string{{"init", "--quiet", "--bare", tmp}}
+	for _, setting := range [][2]string{{"remote.origin.url", remote}, {"remote.origin.promisor", "true"}, {"remote.origin.partialclonefilter", "blob:none"}} {
+		commands = append(commands, []string{"--git-dir", tmp, "config", setting[0], setting[1]})
+	}
+	for _, args := range commands {
+		if _, err = c.git().Run(ctx, "", args...); err != nil {
+			return "", errors.Join(err, c.removeAll()(tmp))
+		}
+	}
+	return tmp, nil
+}
+
+// Compact replaces complete clones, which versions before 0.3.1 always made,
+// with the small shallow repositories later refreshes need. It returns the disk
+// space freed. published must already be saved in the index: Compact changes
+// neither events nor cursors, and keeps a clone it cannot safely replace.
+func (c *Cache) Compact(ctx context.Context, published State, progress ProgressFunc) (int64, error) {
+	var freed int64
+	var errs []error
+	for _, state := range []RepoState{published.Core, published.Cask} {
+		size, err := c.compactRepository(ctx, state, progress)
+		freed += size
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", state.Repo, err))
+		}
+	}
+	return freed, errors.Join(errs...)
+}
+
+func (c *Cache) compactRepository(ctx context.Context, state RepoState, progress ProgressFunc) (int64, error) {
+	repo, exists, err := c.safeRepository(repoName(state.Repo))
+	if err != nil || !exists {
+		return 0, err
+	}
+	if shallow, shallowErr := isShallowRepository(repo); shallowErr != nil || shallow {
+		return 0, shallowErr
+	}
+	if progress != nil {
+		progress(string(state.Repo) + ": shrinking old history cache")
+	}
+	tmp, err := c.initCatchUpRepository(ctx, repo, state.RemoteURL)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = c.removeAll()(tmp) }()
+	// This proves the replacement can extend the published history exactly.
+	if _, err = c.fetchSinceBase(ctx, tmp, state.RemoteURL, state.BranchRef, state, nil); err != nil {
+		return 0, err
+	}
+	before, err := diskUsage(repo)
+	if err != nil {
+		return 0, err
+	}
+	after, err := diskUsage(tmp)
+	if err != nil || after >= before {
+		return 0, err
+	}
+	if err = c.replaceRepository(repo, tmp); err != nil {
+		return 0, err
+	}
+	return before - after, nil
+}
+
+func diskUsage(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil {
+			total += info.Size()
+		}
+		return err
+	})
+	return total, err
 }
 
 func (c *Cache) catchUpExisting(ctx context.Context, repo, remote string, head remoteHead, base RepoState, progress ProgressFunc) (RepoUpdate, error) {

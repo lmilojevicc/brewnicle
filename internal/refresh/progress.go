@@ -23,5 +23,6 @@ type Progress struct {
 }
 type Summary struct {
 	PackageCount, SkippedFormulae, SkippedCasks int
+	FreedBytes                                  int64 // disk space reclaimed from old history caches
 	Warning                                     string
 }
