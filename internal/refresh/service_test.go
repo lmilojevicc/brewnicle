@@ -587,3 +587,62 @@ func TestNeedsRefreshMigrationAndHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestSeedDatesBootstrapCatalogAndBoundsHistoryWork(t *testing.T) {
+	seeded := completePrepared().State
+	var seen history.State
+	var ready []Progress
+	service := Service{
+		Catalog: fakeCat{}, Index: &fakeIndex{loadErr: store.ErrNotFound}, CatalogFirst: true,
+		History: captureHist{prepared: completePrepared(), seen: &seen},
+		Seed:    func() (history.State, error) { return seeded, nil },
+	}
+	_, summary, err := service.Run(context.Background(), func(p Progress) {
+		if p.Phase == PhaseCatalogReady {
+			ready = append(ready, p)
+		}
+	})
+	if err != nil || summary.Warning != "" {
+		t.Fatal(summary, err)
+	}
+	// The fake catalog's package was formerly named "old", which the seed dates.
+	if len(ready) != 1 || !ready[0].DatesBundled || ready[0].Packages[0].AddedAt == nil || !ready[0].Packages[0].AddedAt.Equal(time.Unix(1, 0)) {
+		t.Fatalf("catalog event %+v", ready)
+	}
+	if seen.Core.TipOID != seeded.Core.TipOID || seen.Cask.TipOID != seeded.Cask.TipOID {
+		t.Fatalf("history work did not start from the seed: %+v", seen)
+	}
+}
+
+func TestSeedNeverReplacesPublishedHistory(t *testing.T) {
+	seeded := completePrepared().State
+	seeded.Core.TipOID, seeded.Cask.TipOID = strings.Repeat("c", 40), strings.Repeat("d", 40)
+	published := completePrepared().State
+	published.Cask.AlgorithmVersion = history.AlgorithmVersion + 1 // unusable
+	service := Service{Seed: func() (history.State, error) { return seeded, nil }}
+	base, err := service.historyBase(published)
+	if err != nil || base.Core.TipOID != published.Core.TipOID || base.Cask.TipOID != seeded.Cask.TipOID {
+		t.Fatal(base.Core.TipOID, base.Cask.TipOID, err)
+	}
+	service.Seed = func() (history.State, error) { t.Fatal("complete history consulted the seed"); return seeded, nil }
+	if _, err = service.historyBase(completePrepared().State); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnusableSeedWarnsAndKeepsUndatedBootstrap(t *testing.T) {
+	bundled := true
+	service := Service{
+		Catalog: fakeCat{}, Index: &fakeIndex{loadErr: store.ErrNotFound}, CatalogFirst: true,
+		History: fakeHist{prepared: completePrepared()},
+		Seed:    func() (history.State, error) { return history.State{}, errors.New("damaged") },
+	}
+	_, summary, err := service.Run(context.Background(), func(p Progress) {
+		if p.Phase == PhaseCatalogReady {
+			bundled = p.DatesBundled
+		}
+	})
+	if err != nil || bundled || !strings.Contains(summary.Warning, "damaged") {
+		t.Fatal(bundled, summary, err)
+	}
+}

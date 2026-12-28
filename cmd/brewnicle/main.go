@@ -17,6 +17,7 @@ import (
 	"github.com/lmilojevicc/brewnicle/internal/history"
 	"github.com/lmilojevicc/brewnicle/internal/platform"
 	"github.com/lmilojevicc/brewnicle/internal/refresh"
+	"github.com/lmilojevicc/brewnicle/internal/seed"
 	"github.com/lmilojevicc/brewnicle/internal/store"
 	"github.com/lmilojevicc/brewnicle/internal/ui"
 )
@@ -44,6 +45,7 @@ type applicationHooks struct {
 	preserveInvalid func(string, time.Time) (string, error)
 	lookPath        platform.LookupFunc
 	locker          refresh.Locker
+	seed            func() (history.State, error)
 }
 
 func defaultApplicationHooks() applicationHooks {
@@ -51,6 +53,7 @@ func defaultApplicationHooks() applicationHooks {
 		now:             time.Now,
 		preserveInvalid: store.PreserveInvalid,
 		lookPath:        exec.LookPath,
+		seed:            seed.Load,
 	}
 }
 
@@ -68,6 +71,9 @@ func newApplicationWithHooks(ctx context.Context, cacheRoot string, hooks applic
 	}
 	if hooks.lookPath == nil {
 		hooks.lookPath = defaults.lookPath
+	}
+	if hooks.seed == nil {
+		hooks.seed = defaults.seed
 	}
 	paths, err := refresh.ResolvePaths(cacheRoot)
 	if err != nil {
@@ -89,7 +95,7 @@ func newApplicationWithHooks(ctx context.Context, cacheRoot string, hooks applic
 	if !bootstrap {
 		visibleSnapshot = &snapshot
 	}
-	service := refresh.Service{Catalog: client, History: historyCache, Index: publisher, Locker: locker, Now: hooks.now, CatalogFirst: bootstrap, VisibleSnapshot: visibleSnapshot}
+	service := refresh.Service{Catalog: client, History: historyCache, Index: publisher, Locker: locker, Now: hooks.now, Seed: hooks.seed, CatalogFirst: bootstrap, VisibleSnapshot: visibleSnapshot}
 	starter := func() <-chan ui.RefreshEvent {
 		ch := make(chan ui.RefreshEvent, 16)
 		go func() {
@@ -99,6 +105,7 @@ func newApplicationWithHooks(ctx context.Context, cacheRoot string, hooks applic
 				switch p.Phase {
 				case refresh.PhaseCatalogReady:
 					event.CatalogReady = true
+					event.DatesBundled = p.DatesBundled
 					event.Packages = p.Packages
 				case refresh.PhaseSnapshotReady:
 					event.SnapshotReady = true

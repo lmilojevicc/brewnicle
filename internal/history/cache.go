@@ -139,9 +139,24 @@ func (c *Cache) prepareRepo(ctx context.Context, kind RepoKind, previous RepoSta
 	if err != nil {
 		return RepoUpdate{}, err
 	}
-	branch, err := parseDefaultBranch(string(out))
+	head, err := parseRemoteHead(string(out))
 	if err != nil {
 		return RepoUpdate{}, err
+	}
+	branch := head.branch
+	oldUsable := repoStateUsableFor(previous, kind, remote)
+	shallow := false
+	if exists {
+		if shallow, err = isShallowRepository(repo); err != nil {
+			return RepoUpdate{}, err
+		}
+	}
+	if oldUsable && (!exists || shallow) {
+		update, catchUpErr := c.catchUp(ctx, repo, exists, remote, head, previous, progress)
+		if catchUpErr == nil || !catchUpCanFallBack(ctx, catchUpErr) {
+			return update, catchUpErr
+		}
+		exists = false // catchUp removed any shallow repository it could not use
 	}
 	if !exists {
 		if progress != nil {
@@ -160,7 +175,6 @@ func (c *Cache) prepareRepo(ctx context.Context, kind RepoKind, previous RepoSta
 		return RepoUpdate{}, err
 	}
 	expectation := RefExpectation{}
-	oldUsable := repoStateUsableFor(previous, kind, remote)
 	if oldUsable {
 		commit, inspectErr := c.objectIsCommit(ctx, repo, previous.TipOID)
 		if inspectErr != nil {
@@ -186,10 +200,19 @@ func (c *Cache) prepareRepo(ctx context.Context, kind RepoKind, previous RepoSta
 		}
 	}
 
+	if oldUsable && head.oid == previous.TipOID {
+		if progress != nil {
+			progress(string(kind) + ": unchanged; no history scan")
+		}
+		update := unchangedUpdate(previous, branch)
+		update.PublishedExpectation, update.RecoveredRepository = expectation, recovering
+		return update, nil
+	}
+
 	if progress != nil {
 		progress(string(kind) + ": fetching new commits")
 	}
-	if err = c.fetch(ctx, repo, remote, branch, false); err != nil {
+	if err = c.fetch(ctx, repo, remote, branch); err != nil {
 		if !recovering && c.shouldRecoverRepository(ctx, repo, err) {
 			return c.recover(ctx, repo, remote, branch, kind, progress)
 		}
@@ -201,6 +224,13 @@ func (c *Cache) prepareRepo(ctx context.Context, kind RepoKind, previous RepoSta
 			return c.recover(ctx, repo, remote, branch, kind, progress)
 		}
 		return RepoUpdate{}, err
+	}
+
+	if !oldUsable && repoStateUsableFor(previous, kind, remote) {
+		// Bundled history can be newer than the cached repository was.
+		if oldUsable, err = c.objectIsCommit(ctx, repo, previous.TipOID); err != nil {
+			return RepoUpdate{}, err
+		}
 	}
 
 	mode := ScanFull
@@ -319,7 +349,7 @@ func (c *Cache) scanBootstrapRepository(ctx context.Context, remote, branch stri
 	}
 	events, err := c.scanner().Scan(ctx, pending, Revision{ToOID: newOID}, kind)
 	if err != nil && reused && c.shouldRecoverRepository(ctx, pending, err) {
-		if removeErr := c.removeCorruptBootstrapRepository(bootstrapRepoName(kind)); removeErr != nil {
+		if removeErr := c.removeBootstrapRepository(bootstrapRepoName(kind)); removeErr != nil {
 			return "", "", nil, errors.Join(err, removeErr)
 		}
 		pending, newOID, _, err = c.prepareBootstrapRepository(ctx, remote, branch, kind, progress)
@@ -350,7 +380,7 @@ func (c *Cache) prepareBootstrapRepository(ctx context.Context, remote, branch s
 			// A checkpoint may outlive the catalog request that created it. Fetch
 			// the current branch tip before scanning so reuse cannot silently
 			// produce unknown dates for packages added since that attempt.
-			if err = c.fetch(ctx, pending, remote, branch, false); err == nil {
+			if err = c.fetch(ctx, pending, remote, branch); err == nil {
 				err = c.ensureNonShallow(ctx, pending, remote, branch)
 			}
 			var oid string
@@ -363,7 +393,7 @@ func (c *Cache) prepareBootstrapRepository(ctx context.Context, remote, branch s
 			if !c.shouldRecoverRepository(ctx, pending, err) {
 				return "", "", false, err
 			}
-			if removeErr := c.removeCorruptBootstrapRepository(name); removeErr != nil {
+			if removeErr := c.removeBootstrapRepository(name); removeErr != nil {
 				return "", "", false, errors.Join(fmt.Errorf("corrupt pending history repository: %w", err), removeErr)
 			}
 			exists = false
@@ -371,7 +401,7 @@ func (c *Cache) prepareBootstrapRepository(ctx context.Context, remote, branch s
 			if !c.shouldRecoverRepository(ctx, pending, validateErr) {
 				return "", "", false, validateErr
 			}
-			if removeErr := c.removeCorruptBootstrapRepository(name); removeErr != nil {
+			if removeErr := c.removeBootstrapRepository(name); removeErr != nil {
 				return "", "", false, errors.Join(fmt.Errorf("corrupt pending history repository: %w", validateErr), removeErr)
 			}
 			exists = false
@@ -449,9 +479,10 @@ func (c *Cache) validateBootstrapRepository(ctx context.Context, repo, remote, b
 	return c.resolveCommit(ctx, repo, "HEAD")
 }
 
-// removeCorruptBootstrapRepository is called only after shouldRecoverRepository
-// has positively identified reachable-object corruption.
-func (c *Cache) removeCorruptBootstrapRepository(name string) error {
+// removeBootstrapRepository is called only after shouldRecoverRepository has
+// positively identified reachable-object corruption, or once a catch-up has made
+// the checkpoint redundant.
+func (c *Cache) removeBootstrapRepository(name string) error {
 	if filepath.Base(name) != name || name == "." || name == ".." {
 		return fmt.Errorf("unsafe pending repository name %q", name)
 	}
@@ -583,21 +614,17 @@ func (c *Cache) cloneInto(ctx context.Context, dst, remote, branch string, filte
 	return err
 }
 
-func (c *Cache) fetch(ctx context.Context, repo, remote, branch string, unshallow bool) error {
+func (c *Cache) fetch(ctx context.Context, repo, remote, branch string, options ...string) error {
 	// Pin the validated origin URL through command-line configuration and fetch
 	// by name. Fetching a URL with a partial-clone filter creates a persistent
 	// remote.<url>.promisor section, making the next validation fail.
 	args := []string{"--git-dir", repo, "-c", "remote.origin.url=" + remote, "fetch", "--filter=blob:none"}
-	if unshallow {
-		args = append(args, "--unshallow")
-	}
+	args = append(args, options...)
 	args = append(args, "origin", "+"+branch+":"+FetchedRef)
 	out, err := c.git().Run(ctx, "", args...)
 	if err != nil && unsupportedFilter(string(out)+err.Error()) {
 		args = []string{"--git-dir", repo, "-c", "remote.origin.url=" + remote, "fetch"}
-		if unshallow {
-			args = append(args, "--unshallow")
-		}
+		args = append(args, options...)
 		args = append(args, "origin", "+"+branch+":"+FetchedRef)
 		_, err = c.git().Run(ctx, "", args...)
 	}
@@ -613,7 +640,7 @@ func (c *Cache) ensureNonShallow(ctx context.Context, repo, remote, branch strin
 	case "false\n":
 		return nil
 	case "true\n":
-		if err = c.fetch(ctx, repo, remote, branch, true); err != nil {
+		if err = c.fetch(ctx, repo, remote, branch, "--unshallow"); err != nil {
 			// Network/auth/cancellation are not local corruption and must not trigger clone recovery.
 			if ctx.Err() != nil || isNetworkOrAuthError(err) {
 				return nonRecoverableError{err}
@@ -979,7 +1006,7 @@ func secureDirectoryWithin(boundary, target string) (string, error) {
 }
 
 func validateRepositoryWritePaths(repo string) error {
-	for _, name := range []string{"config", "HEAD", "packed-refs", "FETCH_HEAD"} {
+	for _, name := range []string{"config", "HEAD", "packed-refs", "FETCH_HEAD", "shallow", "shallow.lock"} {
 		if err := rejectSymlink(repo, name, false); err != nil {
 			return err
 		}
@@ -1062,6 +1089,25 @@ func rejectSymlink(repo, relative string, directory bool) error {
 func pathWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+type remoteHead struct {
+	branch string
+	oid    string // empty when the server did not report it
+}
+
+func parseRemoteHead(s string) (remoteHead, error) {
+	branch, err := parseDefaultBranch(s)
+	if err != nil {
+		return remoteHead{}, err
+	}
+	head := remoteHead{branch: branch}
+	for _, line := range strings.Split(s, "\n") {
+		if oid, ok := strings.CutSuffix(line, "\tHEAD"); ok && ValidOID(oid) {
+			head.oid = oid
+		}
+	}
+	return head, nil
 }
 
 func parseDefaultBranch(s string) (string, error) {

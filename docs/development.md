@@ -19,13 +19,13 @@ For the end-user overview, installation, and keybindings, see the [README](../RE
 Format the codebase (run `go mod tidy` only when changing dependencies):
 
 ```sh
-gofmt -w $(find cmd internal scripts/notices -name '*.go')
+gofmt -w $(find cmd internal scripts -name '*.go')
 ```
 
 CI checks formatting without modifying files:
 
 ```sh
-test -z "$(gofmt -l cmd internal scripts/notices)"
+test -z "$(gofmt -l cmd internal scripts)"
 go mod download && go mod verify
 ```
 
@@ -84,6 +84,13 @@ The **Live integration** workflow runs these checks weekly and on manual request
 It is not a required pull-request check; upstream API/network failures are separate
 from offline unit-test regressions.
 
+The weekly workflow also recomputes every bundled date from complete Git history.
+Run the same check locally (over 1 GB of downloads, roughly ten minutes) with:
+
+```sh
+go run ./scripts/seed -verify
+```
+
 ### 3.3 Isolated Fixture Smoke Test
 
 To manually exercise the TUI across various terminal geometries without touching your personal cache or performing live network cloning, use the fixture smoke test helper:
@@ -125,15 +132,18 @@ Homebrew's `brew update` compares newline-delimited snapshots (e.g. `formula_nam
 Brewnicle synthesizes this missing timeline:
 1. **Catalog Authority:** Official Homebrew JSON APIs (`formula.json` and `cask.json`) define the complete set of current, enabled packages. Disabled packages (`disabled: true`) and removed packages are excluded from the browsing view.
 2. **Date Resolution:** Upstream Git repositories (`homebrew-core` and `homebrew-cask`) are traversed to locate the earliest reachable commit that introduced the package (or any of its documented former names/tokens). The earliest committer timestamp in UTC becomes `added_at`.
-3. **Catalog-First Bootstrap:** On first launch, the lightweight JSON catalogs download first (~a few MB). Brewnicle immediately enters an active `all` browsing view so users can search, open, and install packages while the CPU- and transfer-intensive Git history indexing proceeds in the background with live elapsed progress.
+3. **Catalog-First Bootstrap:** On first launch, the lightweight JSON catalogs download first (~a few MB). Brewnicle immediately enters an active `all` browsing view so users can search, open, and install packages while Git history indexing proceeds in the background with live elapsed progress. Packages covered by the bundled seed (§4.2) show exact dates at once; the header reads `DATES PARTIAL` until newer additions are indexed.
 
 ### 4.2 Git History Cache Mechanics
 
 The Git history cache resides in `$CACHE_ROOT/git/`:
+- **Bundled Seed:** `internal/seed/dates.gz` ships the complete earliest-add aggregate and the exact commit tips it covers inside the binary. A first run therefore only needs commits made after those tips. Published local history always takes precedence over the seed.
+- **Bounded Catch-Up:** With usable history but no repository, `internal/history/catchup.go` fetches a shallow, blob-filtered repository reaching 21 days before the newest known add, then scans only `known_tip..new_tip`. A shallow boundary commit *inside* that range could hide new commits, so it is rejected and the fetch reaches back 45, 90, 180, then 365 days. If the range still cannot be proven complete, or upstream was rewritten, Brewnicle falls back to the full clone and scan below. Results are identical to a full scan in every case.
+- **Shallow Reuse:** Later refreshes extend the shallow repository the same way. It holds nothing that cannot be fetched again, so an unusable one is replaced instead of repaired. Full clones from earlier versions keep working unchanged.
 - **Blob-Filtered Clones:** Git caches use bare repositories cloned with `--filter=blob:none`. This downloads commit objects and trees while excluding file source blobs, saving gigabytes of bandwidth and disk space.
 - **Atomic Bootstrap Checkpoints:** Completed full clones are validated and atomically checkpointed as `core.git.bootstrap` or `cask.git.bootstrap` before CPU-intensive commit scanning begins. If the scan is interrupted or fails, subsequent runs reuse the checkpointed clone rather than re-downloading.
 - **Full Reachable-History Traversal:** Full scans traverse Git reachable history with combined merge diffs (`-m`), preserving merge-resolution additions and side-branch merges without synthesizing artificial merge timestamps.
-- **Incremental Refresh:** Brewnicle stores the published commit tip cursors (`core_cursor`, `cask_cursor`) alongside earliest-add event aggregates in SQLite. Subsequent refreshes only scan commits between `published_cursor..new_tip`. If tips are unchanged, no Git history scan is run.
+- **Incremental Refresh:** Brewnicle stores the published commit tip cursors (`core_cursor`, `cask_cursor`) alongside earliest-add event aggregates in SQLite. Subsequent refreshes only scan commits between `published_cursor..new_tip`. If tips are unchanged, neither a fetch nor a scan is run.
 - **Force-Push & Non-Ancestor Recovery:** If upstream history is rewritten or non-ancestral, Brewnicle detects the cursor mismatch and performs a bounded full rebuild of only that repository.
 
 ### 4.3 SQLite Schema & Atomic Publication

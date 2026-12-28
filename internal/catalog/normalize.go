@@ -2,15 +2,25 @@ package catalog
 
 import (
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/lmilojevicc/brewnicle/internal/domain"
 )
 
-var identifierRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.@-]*$`)
-
-func ValidIdentifier(s string) bool { return identifierRE.MatchString(s) }
+// ValidIdentifier reports whether s matches [A-Za-z0-9][A-Za-z0-9+_.@-]*. It
+// runs for every cached history event at launch, so it avoids regexp.
+func ValidIdentifier(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case i > 0 && (c == '+' || c == '_' || c == '.' || c == '@' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
 
 func normalizeHomepage(raw string) string {
 	u, err := url.Parse(raw)

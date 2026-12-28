@@ -271,6 +271,8 @@ func (m Model) headerRight(s styles, maxWidth int) string {
 	switch m.dates {
 	case DatesIndexing:
 		parts = append(parts, s.warning.Render("DATES INDEXING"))
+	case DatesBundled:
+		parts = append(parts, s.warning.Render("DATES PARTIAL"))
 	case DatesUnavailable:
 		parts = append(parts, s.danger.Render("DATES UNAVAILABLE"))
 	}
@@ -323,7 +325,11 @@ func (m Model) rows(width, height int) []string {
 func (m Model) listNameWidth() int {
 	width := nameMinCells
 	for _, p := range m.visible {
-		width = max(width, lipgloss.Width(p.Name))
+		// Every frame visits every visible name. Display width never exceeds
+		// byte length, so only a potentially wider name needs measuring.
+		if len(p.Name) > width {
+			width = max(width, lipgloss.Width(p.Name))
+		}
 	}
 	return width
 }
@@ -449,7 +455,7 @@ func (m Model) footerLines() []string {
 	if m.status != "" {
 		partText = append([]string{s.status(m.statusLevel).Render(m.status)}, hints...)
 	}
-	if m.refreshing && m.dates == DatesIndexing {
+	if m.refreshing && m.datesPending() {
 		partText = append([]string{s.accent.Render(m.indexingLabel())}, partText...)
 	}
 	// The wide footer is indented under the body panels; that indent comes out

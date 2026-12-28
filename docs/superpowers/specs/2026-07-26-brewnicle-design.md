@@ -35,7 +35,7 @@ The first release does not include:
 - installed-only or upgrade-management views;
 - uninstall or upgrade actions;
 - telemetry or analytics;
-- a hosted/prebuilt Brewnicle package index;
+- a hosted Brewnicle package index (binaries do bundle first-add dates computed from the official repositories, which the application extends itself; see the [development guide](../../development.md#42-git-history-cache-mechanics));
 - CI, release automation, package-manager distribution, or self-update behavior;
 - Windows support.
 

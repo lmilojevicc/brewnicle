@@ -111,7 +111,7 @@ func readRequiredNonnegativeMetadata(db *sql.DB, key string) (int, error) {
 }
 
 func loadPackages(db *sql.DB) ([]domain.Package, error) {
-	rows, err := db.Query(`SELECT name,kind,description,homepage,added_at,install_target,updated_at FROM packages ORDER BY added_at IS NULL, added_at DESC, name ASC, kind ASC`)
+	rows, err := db.Query(`SELECT name,kind,description,homepage,added_at,install_target,updated_at FROM packages`)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +142,8 @@ func loadPackages(db *sql.DB) ([]domain.Package, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("empty package index")
 	}
+	// Sorting here is several times faster than an SQL ORDER BY.
+	domain.SortPackages(out, domain.DefaultSortMode)
 	return out, nil
 }
 

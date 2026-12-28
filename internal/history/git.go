@@ -43,7 +43,7 @@ func newCommandError(args []string, output []byte, err error) error {
 }
 
 func gitOperation(args []string) string {
-	operations := map[string]bool{"cat-file": true, "clone": true, "config": true, "fetch": true, "for-each-ref": true, "fsck": true, "log": true, "ls-remote": true, "merge-base": true, "rev-parse": true, "symbolic-ref": true, "update-ref": true}
+	operations := map[string]bool{"cat-file": true, "clone": true, "config": true, "fetch": true, "for-each-ref": true, "fsck": true, "init": true, "log": true, "ls-remote": true, "merge-base": true, "rev-list": true, "rev-parse": true, "symbolic-ref": true, "update-ref": true}
 	for _, arg := range args {
 		if operations[arg] {
 			return arg
@@ -123,6 +123,9 @@ func (g ExecGit) Run(ctx context.Context, dir string, args ...string) ([]byte, e
 	if runDir != "" {
 		cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+runDir)
 	}
+	if op := gitOperation(args); op != "clone" && op != "fetch" {
+		cmd.Env = append(cmd.Env, noLazyFetch)
+	}
 	if containsHTTPSRemote(args) {
 		cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=https")
 	}
@@ -173,6 +176,10 @@ func containsHTTPSRemote(args []string) bool {
 	}
 	return false
 }
+
+// noLazyFetch stops local operations from silently downloading objects a partial
+// clone omits, one at a time. Git releases older than 2.44 ignore it.
+const noLazyFetch = "GIT_NO_LAZY_FETCH=1"
 
 // hardenedGitEnvironment is shared by buffered and streaming Git commands.
 // Git-specific variables are default-deny because new Git releases may add

@@ -47,6 +47,9 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
+      # The committed seed is already valid; this only shortens a new user's first run.
+      - name: Extend bundled package dates to today
+        run: go run ./scripts/seed
       - name: Build and verify all platforms
         env:
           TAG: ${{ github.ref_name }}
