@@ -35,7 +35,7 @@ jobs:
           go-version-file: go.mod
           check-latest: true
       - name: Format
-        run: test -z "$(gofmt -l cmd internal scripts/notices)"
+        run: test -z "$(gofmt -l cmd internal scripts)"
       - run: go mod download && go mod verify
       - run: go vet ./...
       - run: go test -race -timeout 5m ./...

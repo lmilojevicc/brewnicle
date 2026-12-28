@@ -12,6 +12,7 @@ type RefreshEvent struct {
 	Err           error
 	CatalogReady  bool
 	SnapshotReady bool
+	DatesBundled  bool // with CatalogReady: Packages carry the dates shipped in the binary
 	Done          bool
 }
 type RefreshStarter func() <-chan RefreshEvent

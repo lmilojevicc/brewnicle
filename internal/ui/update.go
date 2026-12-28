@@ -69,14 +69,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dates = DatesIndexing
 			m.setStatus("Retrying exact package date indexing", statusWarning)
 		}
-		if m.dates == DatesIndexing {
+		if m.datesPending() {
 			m.indexStartedAt = m.now()
 			tick = waitIndexTick(m.indexRunID)
 		}
 		m.refreshCh = m.deps.Refresh()
 		return m, tea.Batch(waitRefresh(m.refreshCh), tick)
 	case indexTickMsg:
-		if !m.refreshing || x.RunID != m.indexRunID || m.dates != DatesIndexing {
+		if !m.refreshing || x.RunID != m.indexRunID || !m.datesPending() {
 			return m, nil
 		}
 		return m, waitIndexTick(x.RunID)
@@ -252,7 +252,7 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 			key = p.Key()
 		}
 		canceled := m.cancelMissingConfirmation(e.Packages)
-		m.packages = append([]domain.Package(nil), e.Packages...)
+		m.setPackages(append([]domain.Package(nil), e.Packages...))
 		m.dates = DatesReady
 		m.applyFilter(key)
 		m.stale = false
@@ -270,13 +270,18 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 			key = p.Key()
 		}
 		canceled := m.cancelMissingConfirmation(e.Packages)
-		m.packages = append([]domain.Package(nil), e.Packages...)
+		m.setPackages(append([]domain.Package(nil), e.Packages...))
 		m.dates = DatesIndexing
+		status := "Showing the current catalog while exact package dates index"
+		if e.DatesBundled {
+			m.dates = DatesBundled
+			status = "Showing bundled package dates while the newest additions index"
+		}
 		m.rangeValue = domain.RangeAll
 		m.applyFilter(key)
 		m.stale = false
 		if !canceled {
-			m.setStatus("Showing the current catalog while exact package dates index", statusWarning)
+			m.setStatus(status, statusWarning)
 		}
 		if m.state == StateBootstrap || m.state == StateFatal {
 			m.state = StateBrowse
@@ -301,6 +306,8 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 		} else if m.dates == DatesIndexing {
 			m.dates = DatesUnavailable
 			m.setStatus("Exact package dates unavailable: "+e.Err.Error()+"; press r to retry", statusError)
+		} else if m.dates == DatesBundled {
+			m.setStatus("Newest package dates unavailable: "+e.Err.Error()+"; press r to retry", statusError)
 		} else {
 			m.setStatus("Refresh failed: "+e.Err.Error(), statusError)
 		}
@@ -313,7 +320,7 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 	confirmationCanceled := false
 	if e.Packages != nil {
 		confirmationCanceled = m.cancelMissingConfirmation(e.Packages)
-		m.packages = e.Packages
+		m.setPackages(e.Packages)
 	}
 	m.dates = DatesReady
 	m.applyFilter(key)
@@ -339,7 +346,7 @@ func (m Model) updateRefreshEvent(e RefreshEvent) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) changeRange(next domain.Range) {
-	if m.dates != DatesReady {
+	if !m.dates.known() {
 		m.rangeValue = domain.RangeAll
 		if next != domain.RangeAll {
 			m.setStatus("Date ranges are available after exact package dates finish indexing", statusWarning)

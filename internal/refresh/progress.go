@@ -18,6 +18,8 @@ type Progress struct {
 	Phase    Phase
 	Detail   string
 	Packages []domain.Package
+	// DatesBundled marks PhaseCatalogReady packages already dated from the seed.
+	DatesBundled bool
 }
 type Summary struct {
 	PackageCount, SkippedFormulae, SkippedCasks int

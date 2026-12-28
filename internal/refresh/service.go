@@ -35,6 +35,9 @@ type Service struct {
 	Now             func() time.Time
 	CatalogFirst    bool            // set only when the application launched without a valid index
 	VisibleSnapshot *store.Snapshot // exact generation initially displayed by the caller, if any
+	// Seed supplies the history shipped in the binary. It stands in for any
+	// repository the published index has no usable history for.
+	Seed func() (history.State, error)
 
 	runMu             sync.Mutex
 	bootstrapDone     bool
@@ -64,12 +67,13 @@ func (s *Service) Run(ctx context.Context, emit func(Progress)) (result store.Pu
 			emit(Progress{Phase: p, Detail: d})
 		}
 	}
-	sendCatalogReady := func(packages []domain.Package) {
+	sendCatalogReady := func(packages []domain.Package, datesBundled bool) {
 		if emit != nil {
 			emit(Progress{
-				Phase:    PhaseCatalogReady,
-				Detail:   "catalog ready; indexing exact package dates",
-				Packages: append([]domain.Package(nil), packages...),
+				Phase:        PhaseCatalogReady,
+				Detail:       "catalog ready; indexing exact package dates",
+				Packages:     append([]domain.Package(nil), packages...),
+				DatesBundled: datesBundled,
 			})
 		}
 	}
@@ -132,27 +136,29 @@ func (s *Service) Run(ctx context.Context, emit func(Progress)) (result store.Pu
 	if err = ctx.Err(); err != nil {
 		return result, summary, err
 	}
+	base, seedErr := s.historyBase(previous.History)
 	// Only a true bootstrap may expose catalog rows without exact dates. A
 	// valid cached generation remains authoritative throughout stale refreshes.
 	if catalogFirst && errors.Is(loadErr, store.ErrNotFound) {
-		sendCatalogReady(cat.Packages)
+		if base.CompleteCurrent() {
+			sendCatalogReady(history.Resolve(cat.Packages, base.Core.Events, base.Cask.Events, s.now()), true)
+		} else {
+			sendCatalogReady(cat.Packages, false)
+		}
 	}
-	if previous.SchemaVersion == store.LegacySchemaVersion {
+	if previous.SchemaVersion == store.LegacySchemaVersion && !base.CompleteCurrent() {
 		send(PhaseHistory, "one-time full history migration using existing Git caches")
 	} else {
 		send(PhaseHistory, "updating official histories")
 	}
-	prepared, err := s.History.PrepareAll(ctx, previous.History, func(d string) { send(PhaseHistory, d) })
+	prepared, err := s.History.PrepareAll(ctx, base, func(d string) { send(PhaseHistory, d) })
 	if err != nil {
 		return result, summary, err
 	}
 	if !prepared.State.CompleteCurrent() {
 		return result, summary, fmt.Errorf("history preparation incomplete")
 	}
-	publishedAt := time.Now().UTC().Truncate(time.Second)
-	if s.Now != nil {
-		publishedAt = s.Now().UTC().Truncate(time.Second)
-	}
+	publishedAt := s.now()
 	joined := history.Resolve(cat.Packages, prepared.State.Core.Events, prepared.State.Cask.Events, publishedAt)
 	if err = ctx.Err(); err != nil {
 		return result, summary, err
@@ -169,6 +175,9 @@ func (s *Service) Run(ctx context.Context, emit func(Progress)) (result store.Pu
 		s.bootstrapDone = true
 	}
 	summary = Summary{PackageCount: len(result.Snapshot.Packages), SkippedFormulae: cat.SkippedFormulae, SkippedCasks: cat.SkippedCasks}
+	if seedErr != nil {
+		summary.Warning = joinWarning(summary.Warning, fmt.Errorf("bundled package dates unusable: %w", seedErr))
+	}
 	if result.Warning != nil {
 		summary.Warning = joinWarning(summary.Warning, result.Warning)
 	}
@@ -179,6 +188,33 @@ func (s *Service) Run(ctx context.Context, emit func(Progress)) (result store.Pu
 	send(PhaseDone, "refresh complete")
 	return result, summary, nil
 }
+func (s *Service) now() time.Time {
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	return now().UTC().Truncate(time.Second)
+}
+
+// historyBase completes the published history with the bundled seed, one
+// repository at a time. Published history is never replaced: it is at least as
+// recent as the fetch that produced it and its Git cache matches it.
+func (s *Service) historyBase(published history.State) (history.State, error) {
+	if s.Seed == nil || published.CompleteCurrent() {
+		return published, nil
+	}
+	seed, err := s.Seed()
+	if err != nil {
+		return published, err
+	}
+	for _, kind := range []history.RepoKind{history.RepoCore, history.RepoCask} {
+		if state := published.Repo(kind); state.Repo != kind || !state.Usable() {
+			published.SetRepo(kind, seed.Repo(kind))
+		}
+	}
+	return published, nil
+}
+
 func joinWarning(existing string, err error) string {
 	if err == nil {
 		return existing

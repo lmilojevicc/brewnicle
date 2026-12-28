@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"strings"
 	"time"
 )
 
@@ -68,26 +67,10 @@ func (r Range) Duration() (time.Duration, bool) {
 	}
 }
 
+// Filter returns the matching packages in the default order. Callers filtering
+// the same packages repeatedly should keep an Index instead.
 func Filter(packages []Package, r Range, kindFilter KindFilter, query string, now time.Time) []Package {
-	now = now.UTC()
-	q := strings.ToLower(strings.TrimSpace(query))
-	d, bounded := r.Duration()
-	cutoff := now.Add(-d)
-	out := make([]Package, 0, len(packages))
-	for _, p := range packages {
-		if !kindFilter.matches(p.Kind) {
-			continue
-		}
-		if bounded && (p.AddedAt == nil || p.AddedAt.UTC().Before(cutoff)) {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(p.Name), q) && !strings.Contains(strings.ToLower(p.Description), q) {
-			continue
-		}
-		out = append(out, p)
-	}
-	SortPackages(out, DefaultSortMode)
-	return out
+	return NewIndex(packages).Filter(r, kindFilter, query, DefaultSortMode, now)
 }
 
 func CycleRange(r Range, delta int) Range {

@@ -4,7 +4,7 @@ pre-push:
   jobs:
     - name: gofmt
       glob: "*.go"
-      run: test -z "$(gofmt -l cmd internal scripts/notices)"
+      run: test -z "$(gofmt -l cmd internal scripts)"
     - name: vet
       glob: "*.go"
       run: go vet ./...

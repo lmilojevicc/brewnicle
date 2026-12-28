@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -20,7 +21,13 @@ const (
 	DatesReady DateAvailability = iota
 	DatesIndexing
 	DatesUnavailable
+	// DatesBundled means packages carry the exact dates shipped in the binary;
+	// only packages added after that build are still undated.
+	DatesBundled
 )
+
+// known reports whether the dates present on packages are exact.
+func (d DateAvailability) known() bool { return d == DatesReady || d == DatesBundled }
 
 const (
 	statusNone statusLevel = iota
@@ -50,6 +57,7 @@ type Dependencies struct {
 
 type Model struct {
 	packages, visible   []domain.Package
+	index               *domain.Index // over packages; replaced by setPackages
 	rangeValue          domain.Range
 	sortMode            domain.SortMode
 	kindFilter          domain.KindFilter
@@ -105,7 +113,6 @@ func New(packages []domain.Package, bootstrap, stale, noColor bool, deps Depende
 		dates = DatesIndexing
 	}
 	m := Model{
-		packages:            packages,
 		rangeValue:          domain.DefaultRange,
 		kindFilter:          domain.DefaultKindFilter,
 		sortMode:            domain.DefaultSortMode,
@@ -119,8 +126,14 @@ func New(packages []domain.Package, bootstrap, stale, noColor bool, deps Depende
 		now:                 time.Now,
 		noColor:             noColor,
 	}
+	m.setPackages(packages)
 	m.applyFilter("")
 	return m
+}
+
+func (m *Model) setPackages(packages []domain.Package) {
+	m.packages = packages
+	m.index = domain.NewIndex(packages)
 }
 
 // Init deliberately starts no network or Git work. The first usable
@@ -135,16 +148,14 @@ func (m *Model) applyFilter(keep string) {
 		old = m.visible[m.selected].Key()
 	}
 	rangeValue := m.rangeValue
-	if m.dates != DatesReady {
+	if !m.dates.known() {
 		rangeValue = domain.RangeAll
 	}
-	m.visible = domain.Filter(m.packages, rangeValue, m.kindFilter, m.query, m.now())
-	if m.sortMode != domain.DefaultSortMode {
-		domain.SortPackages(m.visible, m.sortMode)
-	}
+	m.visible = m.index.Filter(rangeValue, m.kindFilter, m.query, m.sortMode, m.now())
 	m.selected = 0
-	for i, p := range m.visible {
-		if p.Key() == old {
+	oldKind, oldName, _ := strings.Cut(old, "\x00")
+	for i := range m.visible {
+		if p := &m.visible[i]; p.Name == oldName && string(p.Kind) == oldKind {
 			m.selected = i
 			break
 		}
@@ -153,6 +164,10 @@ func (m *Model) applyFilter(keep string) {
 		m.state = StateBrowse
 	}
 }
+
+// datesPending reports whether a running refresh is still resolving dates that
+// the current list lacks.
+func (m Model) datesPending() bool { return m.dates == DatesIndexing || m.dates == DatesBundled }
 
 func (m *Model) setStatus(text string, level statusLevel) {
 	m.status = text

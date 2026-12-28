@@ -9,11 +9,14 @@ and leading-zero version components are rejected.
 1. Merge the intended commit to `main` and wait for **CI** to pass.
 2. Review dependency changes and their notices, including the Unicode supplements
    in [`licenses/`](../licenses/SOURCES.md). MIT covers Brewnicle, not all bundled code.
-3. Confirm the intended version and commit, then create and push the version tag.
+3. Optionally run `go run ./scripts/seed` and commit `internal/seed/dates.gz`. This
+   speeds up first runs of `go install` and Homebrew HEAD builds, which use the
+   committed seed. Release archives are refreshed automatically.
+4. Confirm the intended version and commit, then create and push the version tag.
    Never move a published tag or replace a published asset.
 
 The release workflow verifies main ancestry and reruns Linux/macOS CI at the tag.
-It builds all four targets, validates archive contents and executable headers,
+It extends the bundled package dates to the current Homebrew tips, builds all four targets, validates archive contents and executable headers,
 then transfers them to a separate publication job. Only that job has
 `contents: write`. It creates a draft, uploads all assets, downloads them again,
 checks hashes, and publishes the complete draft. No PAT, npm, OIDC, signing,
@@ -45,7 +48,8 @@ Brewnicle's `LICENSE`, and `licenses/`: the union of compiled dependency notices
 across all four targets, source-level legal comments, Go/toolchain notices, the
 module inventory, and supplemental Unicode/HSLuv texts. The collector rejects replaced or
 unversioned modules and modules with no license file. Archive timestamps/owners are normalized;
-byte reproducibility still requires the same Go toolchain and inputs.
+byte reproducibility still requires the same Go toolchain and inputs, including
+the package dates bundled at build time.
 
 `SHA256SUMS` has one lowercase SHA-256 plus two spaces and the filename per archive.
 Checksums detect corruption; they are not independently signed attestations.

@@ -1,6 +1,9 @@
 package domain
 
-import "sort"
+import (
+	"slices"
+	"strings"
+)
 
 type SortMode string
 
@@ -55,28 +58,44 @@ func CycleSortMode(mode SortMode, delta int) SortMode {
 // both date modes; equal dates and names use deterministic name/kind ties.
 // Invalid modes use Newest, matching the default filter order.
 func SortPackages(packages []Package, mode SortMode) {
-	sort.SliceStable(packages, func(i, j int) bool {
-		a, b := packages[i], packages[j]
-		if mode != SortNameAZ && mode != SortNameZA {
-			if a.AddedAt == nil && b.AddedAt != nil {
-				return false
-			}
-			if a.AddedAt != nil && b.AddedAt == nil {
-				return true
-			}
-			if a.AddedAt != nil && b.AddedAt != nil && !a.AddedAt.Equal(*b.AddedAt) {
+	compare := func(a, b *Package) int { return comparePackages(a, b, mode) }
+	// Sort pointers: Package is large enough that moving values dominates.
+	order := make([]*Package, len(packages))
+	for i := range packages {
+		order[i] = &packages[i]
+	}
+	if slices.IsSortedFunc(order, compare) {
+		return
+	}
+	slices.SortStableFunc(order, compare)
+	sorted := make([]Package, len(packages))
+	for i, p := range order {
+		sorted[i] = *p
+	}
+	copy(packages, sorted)
+}
+
+func comparePackages(a, b *Package, mode SortMode) int {
+	if mode != SortNameAZ && mode != SortNameZA {
+		switch {
+		case a.AddedAt == nil && b.AddedAt != nil:
+			return 1
+		case a.AddedAt != nil && b.AddedAt == nil:
+			return -1
+		case a.AddedAt != nil && b.AddedAt != nil:
+			if c := a.AddedAt.Compare(*b.AddedAt); c != 0 {
 				if mode == SortOldest {
-					return a.AddedAt.Before(*b.AddedAt)
+					return c
 				}
-				return a.AddedAt.After(*b.AddedAt)
+				return -c
 			}
 		}
-		if a.Name != b.Name {
-			if mode == SortNameZA {
-				return a.Name > b.Name
-			}
-			return a.Name < b.Name
+	}
+	if c := strings.Compare(a.Name, b.Name); c != 0 {
+		if mode == SortNameZA {
+			return -c
 		}
-		return a.Kind < b.Kind
-	})
+		return c
+	}
+	return strings.Compare(string(a.Kind), string(b.Kind))
 }

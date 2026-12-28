@@ -669,3 +669,36 @@ func TestSortModeKeyOwnership(t *testing.T) {
 		t.Fatal("narrow details did not sort")
 	}
 }
+
+func TestBundledDatesAreUsableWhileNewestIndex(t *testing.T) {
+	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	added := now.Add(-3 * 24 * time.Hour)
+	packages := provisionalPackages()
+	packages[1].AddedAt = &added
+	m := New(nil, true, false, true, Dependencies{})
+	m.now = func() time.Time { return now }
+	m.width, m.height = 120, 20
+	m.refreshing = true
+	m.refreshCh = make(chan RefreshEvent)
+	m = update(t, m, refreshEventMsg{Event: RefreshEvent{CatalogReady: true, DatesBundled: true, Packages: packages}})
+	if m.Dates() != DatesBundled || m.Range() != domain.RangeAll || len(m.Visible()) != 3 || m.Visible()[0].Name != "beta" {
+		t.Fatal(m.Dates(), m.Range(), m.Visible())
+	}
+	for _, want := range []string{"DATES PARTIAL", "2026-08-03 · 3 days ago", "3d"} {
+		if !strings.Contains(m.View(), want) {
+			t.Fatalf("bundled view missing %q:\n%s", want, m.View())
+		}
+	}
+	m = update(t, m, runeKey("1"))
+	if m.Range() != domain.Range7D || len(m.Visible()) != 1 {
+		t.Fatal(m.Range(), m.Visible())
+	}
+	m = update(t, m, refreshEventMsg{Event: RefreshEvent{Done: true, Err: errors.New("offline")}})
+	if m.Dates() != DatesBundled || m.Range() != domain.Range7D || len(m.Visible()) != 1 || !strings.Contains(m.status, "press r to retry") {
+		t.Fatal(m.Dates(), m.Range(), m.Visible(), m.status)
+	}
+	m = update(t, m, refreshEventMsg{Event: RefreshEvent{Done: true, Packages: packages}})
+	if m.Dates() != DatesReady || strings.Contains(m.View(), "DATES PARTIAL") {
+		t.Fatal(m.Dates(), m.View())
+	}
+}

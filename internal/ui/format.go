@@ -60,6 +60,9 @@ func age(t *time.Time, now time.Time, availability DateAvailability) string {
 		return "Date unavailable"
 	}
 	if t == nil {
+		if availability == DatesBundled {
+			return "Date pending"
+		}
 		return "Date unknown"
 	}
 	d := now.UTC().Sub(t.UTC())
@@ -75,7 +78,7 @@ func age(t *time.Time, now time.Time, availability DateAvailability) string {
 // known. No branch may exceed three cells, so the last stretch before a year
 // rounds to the year shorthand instead of overflowing as "10mo".
 func compactAge(t *time.Time, now time.Time, availability DateAvailability) string {
-	if availability != DatesReady || t == nil {
+	if !availability.known() || t == nil {
 		return "?"
 	}
 	d := now.UTC().Sub(t.UTC())

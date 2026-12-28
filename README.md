@@ -23,7 +23,7 @@ When you run `brew update`, Homebrew announces packages added since your last lo
 - **Instant Search:** Press `/` to filter packages interactively across names and descriptions.
 - **Time-Range Filtering:** Switch across `7d`, `30d`, `90d`, `1y`, or `all` using keys `1`–`5` or `Tab`.
 - **Package Kind Filtering:** Cycle between formulae, casks, and fonts (`f` / `F`).
-- **Catalog-First Browsing:** Search, inspect, and install packages immediately on first launch while exact upstream commit dates index in the background with live elapsed progress.
+- **Catalog-First Browsing:** Search, inspect, and install packages immediately on first launch with exact dates for every package known when your version was built. Newer additions are dated in the background, usually within seconds.
 - **Confirmed In-App Installation:** Review the exact install command in the detail pane and trigger installation with `i`. Installation requires explicit confirmation (`Enter` or `y`) and yields the terminal to Homebrew for interactive output.
 - **Homepage Opening:** Press `o` to launch the selected package's upstream homepage in your default browser.
 - **Offline SQLite Cache:** Stores package metadata and Git history timestamps locally, enabling instant launches and full offline browsing after bootstrap.
@@ -95,7 +95,7 @@ go run ./cmd/brewnicle
 
 ### Cache Directory
 
-Brewnicle stores its SQLite index (`index.db`), bare Git history caches (`git/`), and lockfiles (`refresh.lock`) under the OS user-cache directory:
+Brewnicle stores its SQLite index (`index.db`), bare Git history caches (`git/`, usually tens of megabytes), and lockfiles (`refresh.lock`) under the OS user-cache directory:
 
 - **macOS:** `~/Library/Caches/brewnicle`
 - **Linux:** `$XDG_CACHE_HOME/brewnicle` (or `~/.cache/brewnicle` if unset)

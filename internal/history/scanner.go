@@ -57,7 +57,7 @@ func (s Scanner) Scan(ctx context.Context, gitDir string, rev Revision, repo Rep
 	}
 	runArgs := append([]string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}, args...)
 	cmd := exec.CommandContext(ctx, git, runArgs...)
-	cmd.Env = hardenedGitEnvironment(os.Environ())
+	cmd.Env = append(hardenedGitEnvironment(os.Environ()), noLazyFetch)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, nonRecoverableError{fmt.Errorf("git log stdout: %w", err)}
